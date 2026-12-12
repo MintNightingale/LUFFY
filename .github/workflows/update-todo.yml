@@ -26,7 +26,7 @@ jobs:
           readme_path = Path("README.md")
           text = readme_path.read_text(encoding="utf-8")
 
-          subprocess.run(["git", "fetch", "origin", "main", "--depth=1"], check=False)
+          subprocess.run(["git", "fetch", "origin", "main", "--depth=20"], check=False)
           diff = subprocess.check_output(
               ["git", "diff", "--name-only", "origin/main...HEAD", "--", "*.py"],
               text=True,
