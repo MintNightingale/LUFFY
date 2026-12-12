@@ -1,0 +1,108 @@
+name: Update TODO README
+
+on:
+  workflow_dispatch:
+
+jobs:
+  update-todo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update TODO section
+        run: |
+          python - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          readme_path = Path("README.md")
+          text = readme_path.read_text(encoding="utf-8")
+
+          subprocess.run(["git", "fetch", "origin", "main", "--depth=1"], check=False)
+          diff = subprocess.check_output(
+              ["git", "diff", "--name-only", "origin/main...HEAD", "--", "*.py"],
+              text=True,
+          )
+          changed_py_files = [line.strip() for line in diff.splitlines() if line.strip().endswith(".py")]
+          print("Changed Python files:", changed_py_files)
+
+          entry_re = re.compile(r"^- \[ \] \*\*(?P<path>.+?):(?P<line>\d+)\*\* - (?P<msg>.*?)\s*$")
+          entries = []
+          for line in text.splitlines():
+              match = entry_re.match(line)
+              if match:
+                  entries.append({
+                      "path": match.group("path"),
+                      "line": int(match.group("line")),
+                      "msg": match.group("msg"),
+                  })
+
+          changed_set = set(changed_py_files)
+          kept = [entry for entry in entries if entry["path"] not in changed_set]
+
+          def extract_todos(path):
+              result = []
+              for line_no, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+                  if "TODO" not in line:
+                      continue
+                  comment_match = re.search(r"#\s*(.*TODO.*)$", line)
+                  comment = comment_match.group(1) if comment_match else line
+                  message = re.sub(r"^\s*TODO\s*:?\s*", "", comment).strip()
+                  if message:
+                      result.append((line_no, message))
+              return result
+
+          generated = []
+          for path in changed_py_files:
+              todos = extract_todos(path)
+              print(f"{path}: {len(todos)} TODOs")
+              for line_no, message in todos:
+                  generated.append({"path": path, "line": line_no, "msg": message})
+
+          all_entries = kept + generated
+          all_entries.sort(key=lambda item: (item["path"], item["line"]))
+
+          heading = "### 📝 Complete TODO List"
+          heading_start = text.index(heading)
+          next_heading = text.index("\n## ", heading_start + len(heading))
+          before = text[:heading_start]
+          new_section = (
+              heading
+              + "\n\n"
+              + "\n".join(
+                  f"- [ ] **{entry['path']}:{entry['line']}** - {entry['msg']}"
+                  for entry in all_entries
+              )
+              + "\n\n"
+          )
+          new_text = before + new_section + text[next_heading + 1:]
+
+          if new_text != text:
+              readme_path.write_text(new_text, encoding="utf-8")
+              print("README.md updated")
+          else:
+              print("README.md unchanged")
+
+          print("Total TODO entries:", len(all_entries))
+          PY
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f .github/workflows/update-todo.yml
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "docs: update TODO list after dev implementation"
+            git push origin dev
+          fi
